@@ -3,174 +3,302 @@ const cors = require('cors');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const fsPromises = fs.promises;
 const AdmZip = require('adm-zip');
+const archiver = require('archiver');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
+const mime = require('mime-types');
+const compression = require('compression');
+const cookieParser = require('cookie-parser');
+const jwt = require('jsonwebtoken');
+const bcrypt = require('bcryptjs');
+const sharp = require('sharp');
+require('dotenv').config();
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const JWT_SECRET = process.env.JWT_SECRET || 'super-secret-jwt-key-change-this-in-prod';
+const ADMIN_PASSWORD_HASH = process.env.ADMIN_PASSWORD_HASH || bcrypt.hashSync(process.env.ADMIN_PASSWORD || 'admin123', 10);
+const BASE_DIR = path.resolve(__dirname, process.env.UPLOAD_DIR || '../external_uploads');
 
-app.use(cors());
-app.use(express.json());
-app.use(express.static('public'));
-
-const BASE_DIR = path.resolve(__dirname, '../external_uploads');
 if (!fs.existsSync(BASE_DIR)) fs.mkdirSync(BASE_DIR, { recursive: true });
 
-// Production-ready path validation
+// --- MIDDLEWARES ---
+app.use(compression());
+app.use(cookieParser());
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+app.use(cors({ origin: true, credentials: true }));
+
+// Security Headers
+app.use(helmet({
+    contentSecurityPolicy: false, // Required for inline media streaming & previews
+    crossOriginResourcePolicy: { policy: "cross-origin" }
+}));
+
+// Rate Limiter
+const apiLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 1000,
+    message: { error: 'Too many requests. Please try again later.' }
+});
+app.use('/api/', apiLimiter);
+
+app.use(express.static(path.join(__dirname, 'public')));
+
+// --- PATH TRAVERSAL GUARD ---
 const getSafePath = (reqPath) => {
-    if (reqPath && reqPath.indexOf('\0') !== -1) throw new Error('Invalid path characters');
+    if (!reqPath) return BASE_DIR;
+    if (reqPath.includes('\0')) throw new Error('Null byte detected');
     
-    const targetPath = path.resolve(BASE_DIR, reqPath || '');
-    
-    // Strict directory boundary check to prevent partial matching (e.g. /uploads vs /uploads_secret)
+    const safeSuffix = path.normalize(reqPath).replace(/^(\.\.[\/\\])+/, '');
+    const targetPath = path.resolve(BASE_DIR, safeSuffix);
+
     if (targetPath !== BASE_DIR && !targetPath.startsWith(BASE_DIR + path.sep)) {
-        throw new Error('Unauthorized path access');
+        throw new Error('Unauthorized directory access');
     }
     return targetPath;
 };
 
-// Optimized Multer: Folders are created on demand, errors caught gracefully
+// --- AUTHENTICATION MIDDLEWARE ---
+const authenticateToken = (req, res, next) => {
+    const token = req.cookies.auth_token || req.headers['authorization']?.split(' ')[1];
+    if (!token) return res.status(401).json({ error: 'Authentication required' });
+
+    jwt.verify(token, JWT_SECRET, (err, user) => {
+        if (err) return res.status(403).json({ error: 'Session expired or invalid' });
+        req.user = user;
+        next();
+    });
+};
+
+// --- AUTH ROUTES ---
+app.post('/api/login', (req, res) => {
+    const { password } = req.body;
+    if (bcrypt.compareSync(password, ADMIN_PASSWORD_HASH)) {
+        const token = jwt.sign({ role: 'admin' }, JWT_SECRET, { expiresIn: '7d' });
+        res.cookie('auth_token', token, {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === 'production', // Set to false if not using HTTPS locally
+            sameSite: 'lax',
+            maxAge: 7 * 24 * 60 * 60 * 1000
+        });
+        return res.json({ success: true });
+    }
+    res.status(401).json({ error: 'Invalid password' });
+});
+
+app.post('/api/logout', (req, res) => {
+    res.clearCookie('auth_token');
+    res.json({ success: true });
+});
+
+// Protect all /api routes below this line
+app.use('/api', authenticateToken);
+
+// --- STORAGE CONFIG ---
 const storage = multer.diskStorage({
-    destination: (req, file, cb) => {
-        try { 
+    destination: async (req, file, cb) => {
+        try {
             const targetDir = getSafePath(req.query.path || '');
-            if (!fs.existsSync(targetDir)) {
-                fs.mkdirSync(targetDir, { recursive: true });
-            }
-            cb(null, targetDir); 
-        } catch (err) { 
-            cb(err); 
-        }
+            await fsPromises.mkdir(targetDir, { recursive: true });
+            cb(null, targetDir);
+        } catch (err) { cb(err); }
     },
-    filename: (req, file, cb) => { 
-        // Prevent filename override vulnerabilities
-        const safeName = path.basename(file.originalname);
-        cb(null, safeName); 
+    filename: (req, file, cb) => {
+        const safeName = path.basename(file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_');
+        cb(null, safeName);
+    }
+});
+const upload = multer({ storage, limits: { fileSize: 50 * 1024 * 1024 * 1024 } }); // 50GB limit
+
+// --- DISK USAGE STATS API ---
+app.get('/api/stats', async (req, res) => {
+    try {
+        const stats = await fsPromises.statfs(BASE_DIR);
+        const total = stats.blocks * stats.bsize;
+        const free = stats.bfree * stats.bsize;
+        const used = total - free;
+        res.json({ total, free, used, percentage: ((used / total) * 100).toFixed(1) });
+    } catch {
+        res.json({ total: 0, free: 0, used: 0, percentage: 0 });
     }
 });
 
-const upload = multer({ 
-    storage,
-    limits: { fileSize: 5 * 1024 * 1024 * 1024 } // Increased limit to 5GB per file
-});
-
-app.get('/api/files', (req, res) => {
+// --- LIST FILES & FOLDERS ---
+app.get('/api/files', async (req, res) => {
     try {
         const currentPath = req.query.path || '';
         const targetDir = getSafePath(currentPath);
-        if (!fs.existsSync(targetDir)) return res.status(404).json({ error: 'Directory not found' });
 
-        const items = fs.readdirSync(targetDir, { withFileTypes: true });
-        const files = items.map(item => ({
-            name: item.name,
-            isDirectory: item.isDirectory(),
-            isZip: item.name.toLowerCase().endsWith('.zip'),
-            size: item.isDirectory() ? null : fs.statSync(path.join(targetDir, item.name)).size
+        const items = await fsPromises.readdir(targetDir, { withFileTypes: true });
+        const files = await Promise.all(items.map(async (item) => {
+            const itemPath = path.join(targetDir, item.name);
+            let size = 0, mtime = null;
+
+            try {
+                const stat = await fsPromises.stat(itemPath);
+                size = stat.size;
+                mtime = stat.mtime;
+            } catch (e) {}
+
+            const mimeType = mime.lookup(item.name) || 'application/octet-stream';
+            return {
+                name: item.name,
+                isDirectory: item.isDirectory(),
+                isZip: item.name.toLowerCase().endsWith('.zip'),
+                isImage: mimeType.startsWith('image/'),
+                mimeType,
+                size: item.isDirectory() ? null : size,
+                modified: mtime
+            };
         }));
+
         res.json({ files, currentPath });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
 });
 
-app.post('/api/create-folder', (req, res) => {
+// --- FAST THUMBNAIL GENERATOR ---
+app.get('/api/thumbnail', async (req, res) => {
     try {
-        const { currentPath, folderName } = req.body;
-        if (!folderName) return res.status(400).json({ error: 'Folder name required' });
-        const targetDir = getSafePath(path.join(currentPath || '', folderName));
-        if (!fs.existsSync(targetDir)) {
-            fs.mkdirSync(targetDir);
-            res.json({ success: true, message: 'Folder created' });
-        } else res.status(400).json({ error: 'Folder already exists' });
+        const { currentPath, fileName } = req.query;
+        const filePath = getSafePath(path.join(currentPath || '', fileName));
+        const mimeType = mime.lookup(filePath) || '';
+
+        if (!mimeType.startsWith('image/')) return res.status(400).send('Not an image');
+
+        res.setHeader('Cache-Control', 'public, max-age=86400'); // Cache 24 hours
+        res.setHeader('Content-Type', 'image/webp');
+
+        sharp(filePath)
+            .resize(200, 200, { fit: 'cover' })
+            .toFormat('webp', { quality: 75 })
+            .pipe(res);
+    } catch {
+        res.status(404).send('Thumbnail error');
+    }
+});
+
+// --- STREAM / PREVIEW ---
+app.get('/api/preview', async (req, res) => {
+    try {
+        const { currentPath, fileName } = req.query;
+        const filePath = getSafePath(path.join(currentPath || '', fileName));
+        const stat = await fsPromises.stat(filePath);
+        const fileSize = stat.size;
+        const range = req.headers.range;
+        const mimeType = mime.lookup(filePath) || 'application/octet-stream';
+
+        if (range) {
+            const parts = range.replace(/bytes=/, "").split("-");
+            const start = parseInt(parts[0], 10);
+            const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+            const chunkSize = (end - start) + 1;
+            const file = fs.createReadStream(filePath, { start, end });
+            
+            res.writeHead(206, {
+                'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+                'Accept-Ranges': 'bytes',
+                'Content-Length': chunkSize,
+                'Content-Type': mimeType,
+            });
+            file.pipe(res);
+        } else {
+            res.writeHead(200, {
+                'Content-Length': fileSize,
+                'Content-Type': mimeType,
+            });
+            fs.createReadStream(filePath).pipe(res);
+        }
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
 });
 
-app.post('/api/upload', upload.single('file'), (req, res) => {
-    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
-    res.json({ success: true });
-});
-
-app.post('/api/unzip', (req, res) => {
+// --- DEEP SEARCH ---
+app.get('/api/search', async (req, res) => {
     try {
-        const { currentPath, fileName } = req.body;
-        if (!fileName) return res.status(400).json({ error: 'Filename is required' });
+        const query = (req.query.q || '').toLowerCase();
+        if (!query) return res.json({ results: [] });
 
-        const fullFilePath = getSafePath(path.join(currentPath || '', fileName));
-        if (!fs.existsSync(fullFilePath)) return res.status(404).json({ error: 'Zip file not found' });
-
-        const zip = new AdmZip(fullFilePath);
-        const extractFolderName = fileName.replace('.zip', '');
-        const extractPath = getSafePath(path.join(currentPath || '', extractFolderName));
-        
-        zip.extractAllTo(extractPath, true);
-        res.json({ success: true });
+        const results = [];
+        async function walk(dir, relativeDir = '') {
+            const items = await fsPromises.readdir(dir, { withFileTypes: true });
+            for (const item of items) {
+                const relPath = path.join(relativeDir, item.name);
+                if (item.name.toLowerCase().includes(query)) {
+                    results.push({
+                        name: item.name,
+                        path: relPath,
+                        isDirectory: item.isDirectory()
+                    });
+                }
+                if (item.isDirectory() && results.length < 50) {
+                    await walk(path.join(dir, item.name), relPath);
+                }
+            }
+        }
+        await walk(BASE_DIR);
+        res.json({ results });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
 });
 
-app.post('/api/rename', (req, res) => {
+// --- DOWNLOAD & MANAGEMENT ENDPOINTS ---
+app.get('/api/download', async (req, res) => {
     try {
-        const { currentPath, oldName, newName } = req.body;
-        if (!oldName || !newName) return res.status(400).json({ error: 'Both old and new names are required' });
-
-        const oldPath = getSafePath(path.join(currentPath || '', oldName));
-        const newPath = getSafePath(path.join(currentPath || '', newName));
-
-        if (!fs.existsSync(oldPath)) return res.status(404).json({ error: 'Item not found' });
-        if (fs.existsSync(newPath)) return res.status(400).json({ error: 'An item with that name already exists' });
-
-        fs.renameSync(oldPath, newPath);
-        res.json({ success: true });
-    } catch (error) {
-        res.status(500).json({ error: error.message });
-    }
+        const filePath = getSafePath(path.join(req.query.currentPath || '', req.query.fileName));
+        res.download(filePath, req.query.fileName);
+    } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.post('/api/bulk-delete', (req, res) => {
-    try {
-        const { currentPath, items } = req.body;
-        if (!items || !Array.isArray(items)) return res.status(400).json({ error: 'Items required' });
+app.post('/api/upload', upload.single('file'), (req, res) => res.json({ success: true }));
 
-        items.forEach(item => {
-            const targetPath = getSafePath(path.join(currentPath || '', item));
-            if (fs.existsSync(targetPath)) fs.rmSync(targetPath, { recursive: true, force: true });
-        });
+app.post('/api/create-folder', async (req, res) => {
+    try {
+        const targetDir = getSafePath(path.join(req.body.currentPath || '', req.body.folderName));
+        await fsPromises.mkdir(targetDir, { recursive: false });
         res.json({ success: true });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.post('/api/bulk-move', (req, res) => {
+app.post('/api/rename', async (req, res) => {
+    try {
+        const oldPath = getSafePath(path.join(req.body.currentPath || '', req.body.oldName));
+        const newPath = getSafePath(path.join(req.body.currentPath || '', req.body.newName));
+        await fsPromises.rename(oldPath, newPath);
+        res.json({ success: true });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post('/api/bulk-delete', async (req, res) => {
+    try {
+        for (const item of req.body.items) {
+            await fsPromises.rm(getSafePath(path.join(req.body.currentPath || '', item)), { recursive: true, force: true });
+        }
+        res.json({ success: true });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post('/api/bulk-move', async (req, res) => {
     try {
         const { currentPath, items, targetFolderPath } = req.body;
         const destinationDir = getSafePath(targetFolderPath || '');
 
-        items.forEach(item => {
+        for (const item of items) {
             const sourcePath = getSafePath(path.join(currentPath || '', item));
             const destinationPath = path.join(destinationDir, item);
             if (destinationDir.startsWith(sourcePath)) throw new Error(`Cannot move ${item} into itself.`);
-            if (fs.existsSync(sourcePath)) fs.renameSync(sourcePath, destinationPath);
-        });
+            await fsPromises.rename(sourcePath, destinationPath);
+        }
         res.json({ success: true });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
 });
 
-app.post('/api/bulk-copy', (req, res) => {
-    try {
-        const { currentPath, items, targetFolderPath } = req.body;
-        const destinationDir = getSafePath(targetFolderPath || '');
-
-        items.forEach(item => {
-            const sourcePath = getSafePath(path.join(currentPath || '', item));
-            const destinationPath = path.join(destinationDir, item);
-            if (fs.existsSync(sourcePath)) fs.cpSync(sourcePath, destinationPath, { recursive: true });
-        });
-        res.json({ success: true });
-    } catch (error) { res.status(500).json({ error: error.message }); }
-});
-
-app.listen(PORT, () => {
-    console.log(`🚀 Production Server running on http://localhost:${PORT}`);
-    console.log(`📁 Secure Base Directory: ${BASE_DIR}`);
-});
+app.listen(PORT, () => console.log(`🚀 Production CloudOS ready on port ${PORT}`));

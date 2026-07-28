@@ -1,0 +1,16 @@
+{
+  "short_name": "CloudOS",
+  "name": "CloudOS Mobile File Manager",
+  "icons": [
+    {
+      "src": "https://cdn-icons-png.flaticon.com/512/888/888839.png",
+      "type": "image/png",
+      "sizes": "512x512"
+    }
+  ],
+  "start_url": "/",
+  "background_color": "#111827",
+  "theme_color": "#111827",
+  "display": "standalone",
+  "orientation": "portrait"
+}

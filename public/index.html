@@ -1,457 +1,507 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>CloudOS - Mobile Fast Transfer</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#111827">
+    <title>CloudOS Mobile</title>
+    <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Phosphor Icons -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: { extend: { colors: { brand: { 500: '#3b82f6', 600: '#2563eb' } } } }
+        }
+    </script>
     <style>
         .hide-scroll::-webkit-scrollbar { display: none; }
         .hide-scroll { -ms-overflow-style: none; scrollbar-width: none; }
-        
-        /* Smooth transitions */
-        .upload-card { transition: all 0.3s ease; }
-        .upload-card.completed { opacity: 0.6; }
-        .upload-card.cancelled { opacity: 0.4; filter: grayscale(100%); }
-        
-        /* Mobile touch optimization */
         * { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+        .pb-safe { padding-bottom: max(1.25rem, env(safe-area-inset-bottom)); }
+        .pt-safe { padding-top: max(0.75rem, env(safe-area-inset-top)); }
     </style>
 </head>
-<body class="bg-gray-50 text-gray-800 font-sans h-[100dvh] w-full flex flex-col overflow-hidden select-none">
+<body class="bg-gray-900 text-gray-100 font-sans h-[100dvh] w-full flex flex-col overflow-hidden select-none">
 
-    <header class="bg-blue-600 text-white h-14 flex items-center justify-between px-4 shrink-0 z-20 shadow-md">
-        <div class="flex items-center gap-3 w-2/3">
-            <button onclick="goBack()" id="backBtn" class="hidden p-2 -ml-2 rounded-full hover:bg-blue-700 transition active:scale-95">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 19l-7-7 7-7"></path></svg>
+    <!-- TOP BAR -->
+    <header class="bg-gray-800 border-b border-gray-700/80 pt-safe h-16 flex items-center justify-between px-4 shrink-0 z-20">
+        <div class="flex items-center gap-2 overflow-hidden max-w-[60%]">
+            <button id="backBtn" onclick="goBack()" class="hidden p-2 rounded-xl bg-gray-700/50 active:scale-95 transition text-gray-300 hover:text-white">
+                <i class="ph ph-caret-left text-xl"></i>
             </button>
-            <h1 class="text-lg font-bold tracking-wide truncate" id="pathDisplay">CloudOS</h1>
+            <div id="breadcrumb" class="flex items-center gap-1 text-sm font-semibold truncate"></div>
         </div>
-        <button class="p-2 text-blue-100 hover:text-white" onclick="loadFiles()">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
-        </button>
+        <div class="flex items-center gap-2">
+            <button onclick="toggleSearch()" class="p-2 bg-gray-700/50 rounded-xl active:scale-95 transition text-gray-300 hover:text-white flex items-center justify-center">
+                <i class="ph ph-magnifying-glass text-lg"></i>
+            </button>
+            <button onclick="toggleViewMode()" class="p-2 bg-gray-700/50 rounded-xl active:scale-95 transition text-gray-300 hover:text-white flex items-center justify-center" id="viewBtn">
+                <i class="ph ph-squares-four text-lg"></i>
+            </button>
+            <button onclick="loadFiles()" class="p-2 bg-gray-700/50 rounded-xl active:scale-95 transition text-gray-300 hover:text-white flex items-center justify-center">
+                <i class="ph ph-arrows-clockwise text-lg"></i>
+            </button>
+        </div>
     </header>
 
-    <div class="bg-white border-b border-gray-200 p-3 flex flex-col gap-3 shrink-0 z-10 shadow-sm">
-        <div class="flex gap-2 w-full">
-            <input type="text" id="folderName" placeholder="New Folder..." class="flex-1 bg-gray-100 px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
-            <button onclick="createFolder()" class="bg-gray-800 active:bg-gray-700 text-white px-5 py-2.5 rounded-lg font-semibold text-sm transition-transform active:scale-95">Create</button>
-        </div>
-        
-        <div class="flex gap-2 w-full">
-            <label class="flex-1 flex items-center justify-center gap-2 bg-blue-100 text-blue-700 px-4 py-3 rounded-lg active:bg-blue-200 cursor-pointer transition font-bold text-sm">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
-                Upload Files
-                <input type="file" multiple class="hidden" onchange="queueFiles(event)">
-            </label>
-            <label class="hidden sm:flex flex-1 items-center justify-center gap-2 bg-indigo-50 text-indigo-700 px-4 py-3 rounded-lg hover:bg-indigo-100 cursor-pointer transition font-bold text-sm">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"></path></svg>
-                Upload Folder
-                <input type="file" webkitdirectory directory multiple class="hidden" onchange="queueFiles(event)">
-            </label>
+    <!-- STORAGE STATS BAR -->
+    <div class="bg-gray-800/50 px-4 py-2 border-b border-gray-800 flex items-center justify-between text-xs text-gray-400">
+        <span class="flex items-center gap-1.5"><i class="ph ph-hard-drives"></i> Server Storage</span>
+        <div class="flex items-center gap-2 w-1/2">
+            <div class="w-full bg-gray-700 h-2 rounded-full overflow-hidden">
+                <div id="storageBar" class="bg-brand-500 h-full transition-all" style="width: 0%"></div>
+            </div>
+            <span id="storageTxt" class="font-mono text-[10px]">0%</span>
         </div>
     </div>
 
-    <main class="flex-1 overflow-y-auto bg-white pb-24">
-        <div class="px-4 py-2 border-b border-gray-100 flex justify-between items-center bg-gray-50/80 sticky top-0 z-10 backdrop-blur-sm">
-            <label class="flex items-center gap-3 text-sm font-medium text-gray-500 p-1">
-                <input type="checkbox" id="selectAll" class="w-5 h-5 rounded border-gray-300 text-blue-600 focus:ring-blue-500" onchange="toggleSelectAll(this)">
-                Select All
-            </label>
-        </div>
-        
-        <div id="fileList" class="flex flex-col">
-            </div>
+    <!-- MAIN FILE CONTAINER -->
+    <main class="flex-1 overflow-y-auto p-4 pb-32">
+        <div id="fileList" class="space-y-2"></div>
     </main>
 
-    <div id="bulkActionBar" class="fixed bottom-0 left-0 w-full bg-gray-900 text-white p-3 sm:p-4 flex flex-col sm:flex-row justify-between items-center transform translate-y-full transition-transform duration-300 shadow-[0_-10px_40px_rgba(0,0,0,0.2)] z-30 pb-safe">
-        <div class="font-semibold text-gray-300 mb-2 sm:mb-0 w-full text-center sm:text-left"><span id="selectedCount" class="text-white font-bold text-lg">0</span> selected</div>
-        <div class="flex gap-2 w-full sm:w-auto">
-            <button onclick="bulkCopy()" class="flex-1 sm:flex-none bg-gray-800 active:bg-gray-700 py-2.5 px-4 rounded-lg font-medium transition text-sm">Copy</button>
-            <button onclick="bulkMove()" class="flex-1 sm:flex-none bg-gray-800 active:bg-gray-700 py-2.5 px-4 rounded-lg font-medium transition text-sm">Move</button>
-            <button onclick="bulkDelete()" class="flex-1 sm:flex-none bg-red-600 active:bg-red-500 py-2.5 px-4 rounded-lg font-medium transition text-sm">Delete</button>
+    <!-- FAB BUTTONS -->
+    <div class="fixed bottom-6 right-5 flex flex-col gap-3 z-30">
+        <button onclick="promptCreateFolder()" class="bg-gray-800 text-gray-200 p-4 rounded-full shadow-2xl active:scale-90 transition border border-gray-700 flex items-center justify-center">
+            <i class="ph ph-folder-plus text-2xl"></i>
+        </button>
+        <label class="bg-brand-600 text-white p-4 rounded-full shadow-2xl active:scale-90 transition cursor-pointer flex items-center justify-center">
+            <i class="ph ph-upload-simple text-2xl"></i>
+            <input type="file" multiple class="hidden" onchange="queueFiles(event)">
+        </label>
+    </div>
+
+    <!-- LIVE UPLOAD PROGRESS DRAWER -->
+    <div id="uploadDrawer" class="hidden fixed bottom-0 left-0 w-full bg-gray-800 border-t border-gray-700 shadow-2xl rounded-t-3xl z-40 flex flex-col max-h-[45dvh]">
+        <div class="p-3 px-5 border-b border-gray-700/80 flex justify-between items-center bg-gray-800/90 rounded-t-3xl shrink-0">
+            <div class="flex items-center gap-2">
+                <i class="ph-bold ph-spinner animate-spin text-brand-500 text-lg" id="uploadSpinner"></i>
+                <span class="font-bold text-xs text-white" id="uploadDrawerTitle">Upload Queue</span>
+            </div>
+            <button onclick="clearDoneUploads()" class="text-xs text-gray-400 hover:text-white flex items-center gap-1 bg-gray-700 px-2.5 py-1 rounded-lg">
+                <i class="ph ph-x"></i> Dismiss
+            </button>
+        </div>
+        <div id="uploadList" class="flex-1 overflow-y-auto p-3 space-y-2.5 hide-scroll"></div>
+    </div>
+
+    <!-- ACTION BOTTOM SHEET -->
+    <div id="actionModal" class="hidden fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-end opacity-0 transition-opacity" onclick="if(event.target === this) closeModal()">
+        <div class="bg-gray-800 w-full rounded-t-3xl p-6 pb-safe shadow-2xl transform translate-y-full transition-transform" id="actionSheet">
+            <div class="w-12 h-1.5 bg-gray-600 rounded-full mx-auto mb-4"></div>
+            <h3 id="modalTitle" class="text-base font-bold text-white mb-4 truncate border-b border-gray-700 pb-3 flex items-center gap-2">
+                <i class="ph-fill ph-file text-brand-500"></i> <span id="modalTitleText">Options</span>
+            </h3>
+            <div id="modalButtons" class="flex flex-col gap-2"></div>
+            <button onclick="closeModal()" class="mt-4 w-full bg-gray-700 text-white py-3 rounded-xl font-semibold text-sm">Cancel</button>
         </div>
     </div>
 
-    <div id="uploadManager" class="fixed bottom-0 left-0 w-full sm:bottom-6 sm:right-6 sm:left-auto sm:w-96 bg-white border border-gray-200 shadow-2xl rounded-t-2xl sm:rounded-xl flex flex-col hidden z-40 max-h-[60dvh] sm:max-h-[60vh]">
-        <div class="bg-gray-900 text-white p-4 rounded-t-2xl sm:rounded-t-xl flex justify-between items-center shrink-0">
-            <h3 class="font-bold text-sm" id="uploadTitle">Uploads</h3>
-            <div class="flex gap-4">
-                <button id="clearUploadsBtn" class="text-xs text-gray-400 hover:text-white" onclick="clearCompletedUploads()">Clear Done</button>
-                <button class="text-gray-400 hover:text-white" onclick="toggleUploadQueue()">
-                    <svg class="w-5 h-5 transform transition-transform" id="uploadChevron" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
-                </button>
-            </div>
+    <!-- SEARCH MODAL -->
+    <div id="searchModal" class="hidden fixed inset-0 bg-black/80 backdrop-blur-md z-50 p-4 flex flex-col pt-safe">
+        <div class="flex items-center gap-2 mb-4">
+            <button onclick="toggleSearch()" class="p-3 bg-gray-800 rounded-xl text-gray-300 hover:text-white flex items-center justify-center">
+                <i class="ph ph-x text-lg"></i>
+            </button>
+            <input type="text" id="searchInput" placeholder="Search entire server..." onkeyup="if(event.key==='Enter') performSearch()" class="flex-1 bg-gray-800 text-white px-4 py-3 rounded-xl focus:outline-none border border-gray-700">
+            <button onclick="performSearch()" class="p-3 bg-brand-600 rounded-xl text-white flex items-center justify-center">
+                <i class="ph ph-magnifying-glass text-lg"></i>
+            </button>
         </div>
-        <div id="uploadList" class="flex-1 overflow-y-auto p-3 space-y-3 bg-gray-50 hide-scroll transition-all duration-300">
-            </div>
+        <div id="searchResults" class="flex-1 overflow-y-auto space-y-2"></div>
     </div>
 
-    <div id="actionModal" class="hidden fixed inset-0 bg-gray-900/60 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center opacity-0 transition-opacity duration-200" onclick="if(event.target === this) closeModal()">
-        <div class="bg-white w-full sm:w-96 rounded-t-3xl sm:rounded-2xl p-6 shadow-2xl transform translate-y-full sm:translate-y-0 sm:scale-95 transition-all duration-300" id="actionModalContent">
-            <div class="w-12 h-1.5 bg-gray-300 rounded-full mx-auto mb-6 sm:hidden"></div>
-            <h3 id="modalTitle" class="text-lg font-bold text-gray-900 mb-6 truncate border-b pb-4">Options</h3>
-            <div id="modalButtons" class="flex flex-col gap-3"></div>
-            <button onclick="closeModal()" class="mt-4 w-full bg-gray-100 text-gray-700 p-3.5 rounded-xl font-bold active:bg-gray-200 transition text-sm">Cancel</button>
-        </div>
+    <!-- TOAST NOTIFICATION -->
+    <div id="toast" class="fixed top-5 left-1/2 -translate-x-1/2 bg-gray-800 border border-gray-700 text-white px-4 py-2.5 rounded-2xl text-xs font-semibold shadow-2xl z-50 opacity-0 pointer-events-none transition-all flex items-center gap-2">
+        <i class="ph-fill ph-info text-brand-500 text-lg"></i> <span id="toastMsg"></span>
     </div>
 
     <script>
         let currentPath = '';
-        let selectedItems = new Set();
-        let actionItem = null;
-        let isNavigating = false; 
+        let allFiles = [];
+        let isGridView = false;
+        let selectedItem = null;
 
-        // --- CONCURRENT UPLOAD SYSTEM ---
-        const MAX_CONCURRENT_UPLOADS = 5; 
+        // Upload Queue Variables
         let uploadQueue = [];
         let activeUploads = 0;
+        const MAX_CONCURRENT_UPLOADS = 2;
         let uploadIdCounter = 0;
-        const taskMap = new Map();
 
-        function formatBytes(bytes, decimals = 2) {
-            if (!bytes) return '0 B';
-            const k = 1024, dm = decimals < 0 ? 0 : decimals;
-            const sizes = ['B', 'KB', 'MB', 'GB'];
-            const i = Math.floor(Math.log(bytes) / Math.log(k));
-            return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
+        document.addEventListener('DOMContentLoaded', () => { loadFiles(); loadStorage(); });
+
+        async function loadStorage() {
+            try {
+                const res = await fetch('/api/stats');
+                if (res.status === 401) return; 
+                const data = await res.json();
+                document.getElementById('storageBar').style.width = `${data.percentage}%`;
+                document.getElementById('storageTxt').innerText = `${data.percentage}%`;
+            } catch(e) {}
         }
-
-        document.addEventListener('DOMContentLoaded', loadFiles);
 
         async function loadFiles() {
             try {
                 const res = await fetch(`/api/files?path=${encodeURIComponent(currentPath)}`);
+                if (res.status === 401) return showLoginModal(); 
                 const data = await res.json();
-                if (data.error) return alert(data.error);
-
-                selectedItems.clear();
-                updateBulkUI();
-                document.getElementById('selectAll').checked = false;
-
-                document.getElementById('pathDisplay').innerText = currentPath ? `/${currentPath}` : 'Root';
-                document.getElementById('backBtn').classList.toggle('hidden', currentPath === '');
-                
-                const list = document.getElementById('fileList');
-                list.innerHTML = '';
-
-                if (data.files.length === 0) {
-                    list.innerHTML = `<div class="py-20 text-center text-gray-400 font-medium text-base">Folder is empty</div>`;
-                    return;
-                }
-
-                data.files.sort((a, b) => b.isDirectory - a.isDirectory).forEach(file => {
-                    const item = document.createElement('div');
-                    item.className = 'flex items-center justify-between p-3 border-b border-gray-100 bg-white active:bg-blue-50 transition-colors';
-                    
-                    let icon = file.isDirectory ? 
-                        `<svg class="w-8 h-8 text-blue-500 shrink-0" fill="currentColor" viewBox="0 0 20 20"><path d="M2 6a2 2 0 012-2h5l2 2h5a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2V6z"></path></svg>` : 
-                        `<svg class="w-8 h-8 text-gray-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"></path></svg>`;
-
-                    const isChecked = selectedItems.has(file.name);
-                    
-                    item.innerHTML = `
-                        <div class="flex items-center gap-3 w-[calc(100%-3rem)]">
-                            <input type="checkbox" class="file-checkbox w-6 h-6 rounded border-gray-300 text-blue-600 focus:ring-blue-500 shrink-0" value="${file.name}" ${isChecked ? 'checked' : ''} onchange="toggleSelection(this, '${file.name}')">
-                            <div class="flex items-center gap-3 w-full min-w-0" onclick="if(${file.isDirectory}) navigateTo('${file.name}')">
-                                ${icon}
-                                <div class="flex flex-col min-w-0 w-full">
-                                    <span class="truncate font-semibold text-gray-800 text-sm ${file.isDirectory ? 'text-blue-600' : ''}">${file.name}</span>
-                                    <span class="text-xs text-gray-400">${file.isDirectory ? 'Folder' : formatBytes(file.size)}</span>
-                                </div>
-                            </div>
-                        </div>
-                        <button onclick="openModal('${file.name}', ${file.isZip})" class="p-3 text-gray-400 active:text-blue-600 shrink-0 active:bg-blue-50 rounded-full">
-                            <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"></path></svg>
-                        </button>
-                    `;
-                    list.appendChild(item);
-                });
-            } catch (err) { console.error(err); }
+                allFiles = data.files || [];
+                renderBreadcrumbs();
+                renderFiles(allFiles);
+            } catch (err) { showToast('Failed to load folder'); }
         }
 
-        // --- NAVIGATION & BULK ACTIONS ---
-        function navigateTo(folder) {
-            if (isNavigating) return;
-            isNavigating = true;
-            currentPath = currentPath ? `${currentPath}/${folder}` : folder;
-            loadFiles().finally(() => isNavigating = false);
+        function renderBreadcrumbs() {
+            const container = document.getElementById('breadcrumb');
+            document.getElementById('backBtn').classList.toggle('hidden', currentPath === '');
+            if (!currentPath) { container.innerHTML = '<span class="flex items-center gap-1 text-gray-200"><i class="ph-fill ph-house text-lg"></i> Root</span>'; return; }
+            const parts = currentPath.split('/');
+            container.innerHTML = parts.map((p, i) => `<span onclick="navigateToBreadcrumb(${i})" class="cursor-pointer hover:text-white text-gray-300 transition">${p}</span>`).join(' <i class="ph ph-caret-right text-gray-600 text-xs"></i> ');
+        }
+
+        function navigateToBreadcrumb(index) {
+            currentPath = currentPath.split('/').slice(0, index + 1).join('/');
+            loadFiles();
         }
 
         function goBack() {
-            if (isNavigating || !currentPath) return;
-            isNavigating = true;
-            const parts = currentPath.split('/');
+            if (!currentPath) return;
+            let parts = currentPath.split('/');
             parts.pop();
             currentPath = parts.join('/');
-            loadFiles().finally(() => isNavigating = false);
+            loadFiles();
         }
 
-        function toggleSelection(checkbox, name) {
-            if (checkbox.checked) selectedItems.add(name);
-            else selectedItems.delete(name);
-            updateBulkUI();
+        function toggleViewMode() {
+            isGridView = !isGridView;
+            document.getElementById('viewBtn').innerHTML = isGridView ? '<i class="ph ph-list text-lg"></i>' : '<i class="ph ph-squares-four text-lg"></i>';
+            renderFiles(allFiles);
         }
 
-        function toggleSelectAll(checkbox) {
-            const checkboxes = document.querySelectorAll('.file-checkbox');
-            if (checkbox.checked) {
-                checkboxes.forEach(cb => { cb.checked = true; selectedItems.add(cb.value); });
-            } else {
-                checkboxes.forEach(cb => { cb.checked = false; });
-                selectedItems.clear();
+        function getFileIcon(mimeType, isDir) {
+            if (isDir) return '<i class="ph-fill ph-folder text-brand-500 text-3xl"></i>';
+            if (mimeType.startsWith('video/')) return '<i class="ph-fill ph-file-video text-purple-400 text-3xl"></i>';
+            if (mimeType.startsWith('audio/')) return '<i class="ph-fill ph-file-audio text-yellow-400 text-3xl"></i>';
+            if (mimeType.includes('zip') || mimeType.includes('rar') || mimeType.includes('tar')) return '<i class="ph-fill ph-file-archive text-red-400 text-3xl"></i>';
+            if (mimeType.includes('pdf')) return '<i class="ph-fill ph-file-pdf text-red-500 text-3xl"></i>';
+            if (mimeType.includes('text') || mimeType.includes('json') || mimeType.includes('javascript')) return '<i class="ph-fill ph-file-code text-green-400 text-3xl"></i>';
+            return '<i class="ph-fill ph-file text-gray-400 text-3xl"></i>';
+        }
+
+        function renderFiles(files) {
+            const list = document.getElementById('fileList');
+            list.innerHTML = '';
+            list.className = isGridView ? 'grid grid-cols-3 gap-3' : 'space-y-2';
+
+            if (!files.length) {
+                list.innerHTML = `<div class="col-span-3 py-20 flex flex-col items-center justify-center text-gray-500 text-sm gap-3"><i class="ph ph-folder-open text-4xl mb-2"></i> Folder is empty</div>`;
+                return;
             }
-            updateBulkUI();
-        }
 
-        function updateBulkUI() {
-            const bar = document.getElementById('bulkActionBar');
-            document.getElementById('selectedCount').innerText = selectedItems.size;
-            if (selectedItems.size > 0) bar.classList.remove('translate-y-full');
-            else { bar.classList.add('translate-y-full'); document.getElementById('selectAll').checked = false; }
-        }
+            files.forEach(file => {
+                const card = document.createElement('div');
+                const thumbUrl = file.isImage ? `/api/thumbnail?currentPath=${encodeURIComponent(currentPath)}&fileName=${encodeURIComponent(file.name)}` : null;
+                const iconHtml = getFileIcon(file.mimeType, file.isDirectory);
 
-        async function processBulkAction(endpoint, items, targetFolderPath = null) {
-            const res = await fetch(endpoint, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ currentPath, items, targetFolderPath })
+                if (isGridView) {
+                    card.className = 'relative bg-gray-800 rounded-2xl p-2 flex flex-col items-center text-center justify-between border border-gray-700/50 aspect-square overflow-hidden shadow-sm';
+                    card.innerHTML = `
+                        <button onclick="openModal('${file.name}', ${file.isDirectory})" class="absolute top-1 right-1 p-1 bg-gray-900/80 rounded-lg text-gray-300 hover:text-white z-10 w-7 h-7 flex items-center justify-center backdrop-blur-md">
+                            <i class="ph text-lg ph-dots-three-vertical"></i>
+                        </button>
+                        <div class="w-full h-20 flex items-center justify-center overflow-hidden rounded-xl bg-gray-900/50 active:scale-95 transition cursor-pointer" onclick="handleItemClick('${file.name}', ${file.isDirectory})">
+                            ${file.isImage ? `<img src="${thumbUrl}" class="w-full h-full object-cover" loading="lazy">` : iconHtml}
+                        </div>
+                        <span class="text-xs truncate w-full mt-2 font-medium text-gray-200">${file.name}</span>
+                    `;
+                } else {
+                    card.className = 'bg-gray-800 p-2.5 rounded-2xl border border-gray-700/50 flex items-center justify-between shadow-sm';
+                    card.innerHTML = `
+                        <div class="flex items-center gap-3 min-w-0 flex-1 active:bg-gray-700/50 transition rounded-lg cursor-pointer" onclick="handleItemClick('${file.name}', ${file.isDirectory})">
+                            <div class="w-12 h-12 rounded-xl bg-gray-900/50 flex items-center justify-center shrink-0 overflow-hidden">
+                                ${file.isImage ? `<img src="${thumbUrl}" class="w-full h-full object-cover" loading="lazy">` : iconHtml}
+                            </div>
+                            <div class="flex flex-col min-w-0">
+                                <span class="text-sm font-semibold truncate text-gray-100">${file.name}</span>
+                                <span class="text-[10px] text-gray-400 font-medium flex items-center gap-1">${file.isDirectory ? '<i class="ph ph-folder"></i> Folder' : `<i class="ph ph-hard-drive"></i> ${formatBytes(file.size)}`}</span>
+                            </div>
+                        </div>
+                        <button onclick="openModal('${file.name}', ${file.isDirectory})" class="p-3 text-gray-400 hover:text-white flex items-center justify-center rounded-lg">
+                            <i class="ph text-xl ph-dots-three-vertical"></i>
+                        </button>
+                    `;
+                }
+                list.appendChild(card);
             });
-            const data = await res.json();
-            if (data.success) { selectedItems.clear(); loadFiles(); } else alert(data.error);
         }
 
-        function bulkMove() {
-            const target = prompt(`Moving ${selectedItems.size} items.\nEnter destination (leave blank for root '/'):`, "");
-            if (target !== null) processBulkAction('/api/bulk-move', Array.from(selectedItems), target);
-        }
-        function bulkCopy() {
-            const target = prompt(`Copying ${selectedItems.size} items.\nEnter destination (leave blank for root '/'):`, "");
-            if (target !== null) processBulkAction('/api/bulk-copy', Array.from(selectedItems), target);
-        }
-        function bulkDelete() {
-            if (confirm(`Delete ${selectedItems.size} items?`)) processBulkAction('/api/bulk-delete', Array.from(selectedItems));
+        function handleItemClick(name, isDir) {
+            if (isDir) {
+                currentPath = currentPath ? `${currentPath}/${name}` : name;
+                loadFiles();
+            } else {
+                window.open(`/api/preview?currentPath=${encodeURIComponent(currentPath)}&fileName=${encodeURIComponent(name)}`, '_blank');
+            }
         }
 
-        async function createFolder() {
-            const folderName = document.getElementById('folderName').value.trim();
-            if (!folderName) return alert('Enter a folder name');
-            const res = await fetch('/api/create-folder', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ currentPath, folderName })
-            });
-            const data = await res.json();
-            if (data.success) { document.getElementById('folderName').value = ''; loadFiles(); }
-            else alert(data.error);
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            document.getElementById('toastMsg').innerText = msg;
+            toast.classList.remove('opacity-0');
+            setTimeout(() => toast.classList.add('opacity-0'), 2500);
         }
 
-        // --- FAST CONCURRENT UPLOAD QUEUE ---
+        function formatBytes(bytes) {
+            if (!bytes) return '0 B';
+            const k = 1024, i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + ['B', 'KB', 'MB', 'GB'][i];
+        }
+
+        // --- REAL-TIME UPLOAD MANAGER ---
         function queueFiles(event) {
             const files = Array.from(event.target.files);
             if (!files.length) return;
 
-            document.getElementById('uploadManager').classList.remove('hidden');
-            
-            // Auto-expand upload list on new files
-            const list = document.getElementById('uploadList');
-            const chevron = document.getElementById('uploadChevron');
-            list.classList.remove('hidden');
-            chevron.classList.remove('rotate-180');
-
+            document.getElementById('uploadDrawer').classList.remove('hidden');
             files.forEach(file => {
-                const id = `upload_${uploadIdCounter++}`;
-                let targetDir = currentPath;
-                if (file.webkitRelativePath) {
-                    const parts = file.webkitRelativePath.split('/'); parts.pop();
-                    if (parts.length > 0) targetDir = currentPath ? `${currentPath}/${parts.join('/')}` : parts.join('/');
-                }
-                const task = { id, file, targetDir, xhr: new XMLHttpRequest(), status: 'pending' };
-                taskMap.set(id, task);
+                const id = `up_${uploadIdCounter++}`;
+                const task = { id, file, targetDir: currentPath, xhr: new XMLHttpRequest() };
                 uploadQueue.push(task);
-                createUploadUI(task);
+                createUploadCardUI(task);
             });
-            
-            event.target.value = ''; 
+
+            event.target.value = '';
             processQueue();
         }
 
-        function createUploadUI(task) {
+        function createUploadCardUI(task) {
             const list = document.getElementById('uploadList');
-            const item = document.createElement('div');
-            item.id = task.id;
-            item.className = 'upload-card bg-white p-3 rounded-lg border border-gray-200 shadow-sm text-sm flex flex-col gap-2';
-            item.innerHTML = `
-                <div class="flex justify-between items-center">
-                    <span class="font-medium truncate text-gray-700 w-[80%]">${task.file.name}</span>
-                    <button onclick="cancelUpload('${task.id}')" class="p-1 text-gray-400 active:text-red-500 bg-gray-100 rounded-full">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-                    </button>
+            const card = document.createElement('div');
+            card.id = task.id;
+            card.className = 'bg-gray-900 p-3 rounded-2xl border border-gray-700/60 flex flex-col gap-2 shadow-inner';
+            card.innerHTML = `
+                <div class="flex justify-between items-center text-xs">
+                    <span class="font-semibold truncate text-gray-200 w-[70%] flex items-center gap-2">
+                        <i class="ph ph-file-arrow-up text-brand-500 text-base"></i> ${task.file.name}
+                    </span>
+                    <span id="${task.id}_pct" class="font-mono text-brand-500 font-bold">0%</span>
                 </div>
-                <div class="flex items-center gap-3">
-                    <div class="w-full bg-gray-200 rounded-full h-2">
-                        <div id="${task.id}_bar" class="bg-blue-500 h-2 rounded-full transition-all duration-200" style="width: 0%"></div>
-                    </div>
-                    <span id="${task.id}_text" class="text-xs text-gray-500 font-bold min-w-[2.5rem] text-right">0%</span>
+                <div class="w-full bg-gray-800 h-2 rounded-full overflow-hidden">
+                    <div id="${task.id}_bar" class="bg-brand-500 h-full rounded-full transition-all duration-150" style="width:0%"></div>
                 </div>
             `;
-            list.prepend(item);
-            updateUploadTitle();
+            list.prepend(card);
         }
 
         function processQueue() {
             while (activeUploads < MAX_CONCURRENT_UPLOADS && uploadQueue.length > 0) {
                 const task = uploadQueue.shift();
-                if (task.status === 'cancelled') continue; 
                 startUpload(task);
             }
-            updateUploadTitle();
+            if (activeUploads === 0 && uploadQueue.length === 0) {
+                document.getElementById('uploadSpinner').classList.remove('animate-spin');
+            } else {
+                document.getElementById('uploadSpinner').classList.add('animate-spin');
+            }
         }
 
         function startUpload(task) {
             activeUploads++;
-            task.status = 'uploading';
             const formData = new FormData();
             formData.append('file', task.file);
 
             task.xhr.open('POST', `/api/upload?path=${encodeURIComponent(task.targetDir)}`, true);
-
+            
             task.xhr.upload.onprogress = (e) => {
                 if (e.lengthComputable) {
-                    const percent = Math.round((e.loaded / e.total) * 100);
-                    document.getElementById(`${task.id}_bar`).style.width = percent + '%';
-                    document.getElementById(`${task.id}_text`).innerText = percent + '%';
+                    const pct = Math.round((e.loaded / e.total) * 100);
+                    const bar = document.getElementById(`${task.id}_bar`);
+                    const txt = document.getElementById(`${task.id}_pct`);
+                    if (bar && txt) {
+                        bar.style.width = pct + '%';
+                        txt.innerText = pct + '%';
+                    }
                 }
             };
 
             task.xhr.onload = () => {
                 activeUploads--;
-                if (task.xhr.status === 200) {
-                    task.status = 'completed';
-                    updateUIDisplay(task.id, 'bg-green-500', 'Done');
-                    document.getElementById(task.id).classList.add('completed');
-                    if (task.targetDir === currentPath) loadFiles();
-                } else {
-                    task.status = 'error';
-                    updateUIDisplay(task.id, 'bg-red-500', 'Error');
+                const txt = document.getElementById(`${task.id}_pct`);
+                const bar = document.getElementById(`${task.id}_bar`);
+                if (txt && bar) {
+                    txt.innerText = 'Completed';
+                    txt.className = 'font-mono text-green-400 font-bold';
+                    bar.className = 'bg-green-500 h-full rounded-full';
+                }
+                if (task.targetDir === currentPath) loadFiles();
+                loadStorage();
+                processQueue();
+            };
+
+            task.xhr.onerror = () => {
+                activeUploads--;
+                const txt = document.getElementById(`${task.id}_pct`);
+                if (txt) {
+                    txt.innerText = 'Failed';
+                    txt.className = 'font-mono text-red-400 font-bold';
                 }
                 processQueue();
             };
 
-            task.xhr.onerror = () => { activeUploads--; task.status = 'error'; updateUIDisplay(task.id, 'bg-red-500', 'Error'); processQueue(); };
-            task.xhr.onabort = () => { activeUploads--; task.status = 'cancelled'; updateUIDisplay(task.id, 'bg-gray-400', 'Canceled', true); processQueue(); };
             task.xhr.send(formData);
         }
 
-        function cancelUpload(id) {
-            const task = taskMap.get(id);
-            if (!task) return;
-            if (task.status === 'pending') { task.status = 'cancelled'; updateUIDisplay(id, 'bg-gray-400', 'Canceled', true); } 
-            else if (task.status === 'uploading') { task.xhr.abort(); } 
-            else { document.getElementById(id).style.display = 'none'; }
+        function clearDoneUploads() {
+            document.getElementById('uploadList').innerHTML = '';
+            document.getElementById('uploadDrawer').classList.add('hidden');
         }
 
-        function updateUIDisplay(id, colorClass, text, isCancelled = false) {
-            const card = document.getElementById(id);
-            const bar = document.getElementById(`${id}_bar`);
-            if(bar) bar.className = `${colorClass} h-2 rounded-full`;
-            const txt = document.getElementById(`${id}_text`);
-            if(txt) txt.innerText = text;
-            if (isCancelled && card) card.classList.add('cancelled');
-        }
-
-        function clearCompletedUploads() {
-            const list = document.getElementById('uploadList');
-            Array.from(list.children).forEach(card => {
-                if (card.classList.contains('completed') || card.classList.contains('cancelled') || document.getElementById(`${card.id}_text`).innerText === 'Error') {
-                    card.remove();
-                    taskMap.delete(card.id);
-                }
+        // --- FILE OPERATIONS ---
+        async function promptCreateFolder() {
+            const folderName = prompt('Enter Folder Name:');
+            if (!folderName) return;
+            const res = await fetch('/api/create-folder', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ currentPath, folderName })
             });
-            if (list.children.length === 0) document.getElementById('uploadManager').classList.add('hidden');
+            if ((await res.json()).success) loadFiles();
         }
 
-        function updateUploadTitle() {
-            const total = uploadQueue.length + activeUploads;
-            document.getElementById('uploadTitle').innerText = total > 0 ? `Uploading: ${activeUploads} (Queue: ${uploadQueue.length})` : 'All Finished';
-        }
-
-        function toggleUploadQueue() {
-            const list = document.getElementById('uploadList');
-            const chevron = document.getElementById('uploadChevron');
-            list.classList.toggle('hidden');
-            chevron.classList.toggle('rotate-180');
-        }
-
-        // --- SINGLE ACTION MODAL (BOTTOM SHEET) ---
-        function openModal(itemName, isZip) {
-            actionItem = itemName;
-            document.getElementById('modalTitle').innerText = itemName;
+        // --- ACTION MODAL (RENAME / DELETE / MOVE) ---
+        function openModal(name, isDir) {
+            selectedItem = name;
+            document.getElementById('modalTitleText').innerText = name;
+            const container = document.getElementById('modalButtons');
             
+            container.innerHTML = `
+                ${!isDir ? `<button onclick="closeModal(); handleItemClick('${name}', false)" class="p-3.5 text-left bg-gray-700/50 hover:bg-gray-700 rounded-xl font-semibold text-sm flex items-center gap-3 transition"><i class="ph text-lg ph-eye text-blue-400"></i> Preview</button>` : ''}
+                ${!isDir ? `<button onclick="closeModal(); window.location.href='/api/download?currentPath=${encodeURIComponent(currentPath)}&fileName=${encodeURIComponent(name)}'" class="p-3.5 text-left bg-gray-700/50 hover:bg-gray-700 rounded-xl font-semibold text-sm flex items-center gap-3 transition"><i class="ph text-lg ph-download-simple text-green-400"></i> Download</button>` : ''}
+                <button onclick="closeModal(); promptRename()" class="p-3.5 text-left bg-gray-700/50 hover:bg-gray-700 rounded-xl font-semibold text-sm flex items-center gap-3 transition"><i class="ph text-lg ph-pencil-simple text-yellow-400"></i> Rename</button>
+                <button onclick="closeModal(); promptMove()" class="p-3.5 text-left bg-gray-700/50 hover:bg-gray-700 rounded-xl font-semibold text-sm flex items-center gap-3 transition"><i class="ph text-lg ph-folder-simple-dashed text-purple-400"></i> Move</button>
+                <button onclick="closeModal(); deleteItem()" class="p-3.5 text-left bg-red-900/30 hover:bg-red-900/50 text-red-400 rounded-xl font-semibold text-sm flex items-center gap-3 transition"><i class="ph text-lg ph-trash"></i> Delete</button>
+            `;
+
             const modal = document.getElementById('actionModal');
-            const content = document.getElementById('actionModalContent');
+            const sheet = document.getElementById('actionSheet');
             modal.classList.remove('hidden');
-            
-            // Trigger animation
             setTimeout(() => {
                 modal.classList.remove('opacity-0');
-                content.classList.remove('translate-y-full'); // Mobile slide up
-                content.classList.remove('scale-95'); // Desktop pop in
+                sheet.classList.remove('translate-y-full');
             }, 10);
-
-            const btnContainer = document.getElementById('modalButtons');
-            btnContainer.innerHTML = ''; 
-
-            if (isZip) btnContainer.innerHTML += `<button onclick="singleUnzip()" class="w-full bg-green-50 text-green-700 p-4 rounded-xl font-semibold border border-green-200 active:bg-green-100 transition shadow-sm mb-2 flex items-center justify-center gap-2"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4"></path></svg> Extract Here</button>`;
-            
-            btnContainer.innerHTML += `
-                <button onclick="singleAction('rename')" class="w-full text-left bg-gray-50 text-gray-700 p-4 rounded-xl font-medium border border-gray-200 active:bg-gray-100 transition">✏️ Rename</button>
-                <button onclick="singleAction('copy')" class="w-full text-left bg-blue-50 text-blue-700 p-4 rounded-xl font-medium border border-blue-200 active:bg-blue-100 transition">📄 Copy</button>
-                <button onclick="singleAction('move')" class="w-full text-left bg-indigo-50 text-indigo-700 p-4 rounded-xl font-medium border border-indigo-200 active:bg-indigo-100 transition">📁 Move</button>
-                <button onclick="singleAction('delete')" class="w-full text-left bg-red-50 text-red-700 p-4 rounded-xl font-medium border border-red-200 active:bg-red-100 transition mt-2">🗑️ Delete</button>
-            `;
         }
-        
-        function closeModal() { 
+
+        function closeModal() {
             const modal = document.getElementById('actionModal');
-            const content = document.getElementById('actionModalContent');
+            const sheet = document.getElementById('actionSheet');
             modal.classList.add('opacity-0');
-            content.classList.add('translate-y-full');
-            content.classList.add('scale-95');
-            setTimeout(() => {
-                modal.classList.add('hidden');
-                actionItem = null;
-            }, 300); // Wait for transition
+            sheet.classList.add('translate-y-full');
+            setTimeout(() => modal.classList.add('hidden'), 200);
         }
 
-        async function singleUnzip() {
-            const item = actionItem; closeModal();
-            const res = await fetch('/api/unzip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ currentPath, fileName: item }) });
-            if ((await res.json()).success) loadFiles(); else alert("Error extracting");
+        async function promptRename() {
+            const newName = prompt('Enter new name:', selectedItem);
+            if (!newName || newName === selectedItem) return;
+            const res = await fetch('/api/rename', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ currentPath, oldName: selectedItem, newName })
+            });
+            if ((await res.json()).success) { showToast('Renamed successfully!'); loadFiles(); }
         }
 
-        async function renameItem(oldName, newName) {
-            const res = await fetch('/api/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ currentPath, oldName, newName }) });
-            if ((await res.json()).success) loadFiles(); else alert("Error renaming");
+        async function deleteItem() {
+            if (!confirm(`Are you sure you want to delete "${selectedItem}"?`)) return;
+            const res = await fetch('/api/bulk-delete', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ currentPath, items: [selectedItem] })
+            });
+            if ((await res.json()).success) { showToast('File deleted'); loadFiles(); loadStorage(); }
         }
 
-        function singleAction(type) {
-            const item = actionItem; closeModal();
-            // Tiny timeout allows modal to close before prompt blocks UI thread on mobile
-            setTimeout(() => {
-                if (type === 'rename') {
-                    const newName = prompt(`Rename "${item}" to:`, item);
-                    if (newName && newName.trim() !== '' && newName !== item) renameItem(item, newName.trim());
-                } else if (type === 'delete') {
-                    if (confirm(`Delete "${item}"?`)) processBulkAction('/api/bulk-delete', [item]);
-                } else if (type === 'move') {
-                    const target = prompt(`Moving "${item}".\nEnter destination (leave blank for root '/'):`, "");
-                    if (target !== null) processBulkAction('/api/bulk-move', [item], target);
-                } else if (type === 'copy') {
-                    const target = prompt(`Copying "${item}".\nEnter destination (leave blank for root '/'):`, "");
-                    if (target !== null) processBulkAction('/api/bulk-copy', [item], target);
+        async function promptMove() {
+            const target = prompt('Enter destination path (leave blank for root):', '');
+            if (target === null) return;
+            const res = await fetch('/api/bulk-move', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ currentPath, items: [selectedItem], targetFolderPath: target })
+            });
+            if ((await res.json()).success) { showToast('Moved successfully!'); loadFiles(); }
+        }
+
+        // --- SEARCH ---
+        function toggleSearch() {
+            const modal = document.getElementById('searchModal');
+            modal.classList.toggle('hidden');
+            if(!modal.classList.contains('hidden')) {
+                document.getElementById('searchInput').focus();
+            } else {
+                document.getElementById('searchInput').value = '';
+                document.getElementById('searchResults').innerHTML = '';
+            }
+        }
+
+        async function performSearch() {
+            const q = document.getElementById('searchInput').value;
+            if (!q) return;
+            
+            document.getElementById('searchResults').innerHTML = '<div class="text-center text-gray-400 mt-10 flex flex-col items-center gap-2"><i class="ph ph-spinner animate-spin text-2xl"></i> Searching...</div>';
+            
+            const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+            const data = await res.json();
+            const container = document.getElementById('searchResults');
+            container.innerHTML = '';
+            
+            if(!data.results.length) {
+                container.innerHTML = '<div class="text-center text-gray-400 mt-10 flex flex-col items-center gap-2"><i class="ph ph-magnifying-glass text-2xl"></i> No results found</div>';
+                return;
+            }
+
+            data.results.forEach(r => {
+                const item = document.createElement('div');
+                item.className = 'p-3 bg-gray-800 rounded-xl border border-gray-700/50 flex justify-between items-center cursor-pointer hover:bg-gray-700 transition';
+                item.innerHTML = `
+                    <div class="flex items-center gap-4 truncate">
+                        <span class="shrink-0">${r.isDirectory ? '<i class="ph-fill ph-folder text-brand-500 text-2xl"></i>' : '<i class="ph-fill ph-file text-gray-400 text-2xl"></i>'}</span>
+                        <div class="flex flex-col truncate">
+                            <span class="text-sm font-semibold truncate text-white">${r.name}</span>
+                            <span class="text-[10px] text-gray-400 truncate flex items-center gap-1"><i class="ph ph-map-pin"></i> /${r.path}</span>
+                        </div>
+                    </div>`;
+                item.onclick = () => {
+                    toggleSearch();
+                    if(r.isDirectory) { currentPath = r.path; loadFiles(); }
+                    else {
+                        const pathOnly = r.path.substring(0, r.path.lastIndexOf('\\')) || r.path.substring(0, r.path.lastIndexOf('/')) || '';
+                        currentPath = pathOnly;
+                        loadFiles();
+                    }
+                };
+                container.appendChild(item);
+            });
+        }
+
+        // --- AUTH ---
+        function showLoginModal() {
+            const pass = prompt('Authentication Required.\nEnter Admin Password:');
+            if (!pass) return;
+            fetch('/api/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password: pass })
+            }).then(r => r.json()).then(d => {
+                if (d.success) {
+                    loadFiles();
+                    loadStorage();
+                } else {
+                    alert('Wrong password');
+                    showLoginModal();
                 }
-            }, 350);
+            });
         }
     </script>
 </body>
